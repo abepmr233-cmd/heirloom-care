@@ -1,0 +1,41 @@
+name: Daily draft
+on:
+  schedule:
+    - cron: "7 3 * * *"   # 8:37 AM Sri Lanka time
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: daily-draft
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip if a draft is still waiting for review
+        id: waiting
+        run: echo "count=$(gh pr list --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("draft/"))] | length')" >> "$GITHUB_OUTPUT"
+      - name: Write article and image
+        id: gen
+        if: steps.waiting.outputs.count == '0'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TEXT_MODEL: ${{ vars.TEXT_MODEL }}
+          IMAGE_MODEL: ${{ vars.IMAGE_MODEL }}
+        run: python scripts/generate.py
+      - name: Open pull request for review
+        if: steps.gen.outputs.slug != ''
+        env:
+          SLUG: ${{ steps.gen.outputs.slug }}
+          TITLE: ${{ steps.gen.outputs.title }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "draft/$SLUG"
+          git add content static/images
+          git commit -m "Draft: $TITLE"
+          git push --force origin "draft/$SLUG"
+          { echo "Read the article and check the image. Merge to publish, or Close to reject."; echo; cat "content/$SLUG.md"; } > body.md
+          gh pr create --base main --head "draft/$SLUG" --title "Review: $TITLE" --body-file body.md
